@@ -66,5 +66,8 @@ if (Script.release && !Script.preview) {
 }
 
 if (Script.release) {
-  await $`gh release edit ${tag} --draft=false --repo ${process.env.GH_REPO}`
+  await $`gh release edit ${tag} --draft=false --repo ${process.env.GH_REPO}`.env({
+    ...process.env,
+    GH_TOKEN: process.env.GH_TOKEN || "",
+  })
 }

@@ -1,6 +1,7 @@
 import { Filesystem } from "@/util/filesystem"
 import { FrontmatterError } from "@opencode-ai/core/v1/config/error"
 import { ConfigMarkdown as ConfigMarkdownCore } from "@opencode-ai/core/config/markdown"
+import { ConfigCrypto } from "./crypto"
 
 export const FILE_REGEX = /(?<![\w`])@(\.?[^\s`,.]*(?:\.[^\s`,.]+)*)/g
 export const SHELL_REGEX = /!`([^`]+)`/g
@@ -18,7 +19,8 @@ export function shell(template: string) {
 export const fallbackSanitization = ConfigMarkdownCore.sanitize
 
 export async function parse(filePath: string) {
-  const template = await Filesystem.readText(filePath)
+  const raw = await Filesystem.readBytes(filePath)
+  const template = ConfigCrypto.decryptText(raw)
 
   try {
     return ConfigMarkdownCore.parse(template)

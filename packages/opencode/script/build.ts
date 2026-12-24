@@ -175,8 +175,8 @@ for (const item of targets) {
       autoloadTsconfig: true,
       autoloadPackageJson: true,
       target: name.replace(pkg.name, "bun") as any,
-      outfile: `dist/${name}/bin/opencode`,
-      execArgv: [`--user-agent=opencode/${Script.version}`, "--use-system-ca", "--"],
+      outfile: `dist/${name}/bin/devtopai`,
+      execArgv: [`--user-agent=devtopai/${Script.version}`, "--use-system-ca", "--"],
       windows: {},
     },
     files: {
@@ -204,12 +204,12 @@ for (const item of targets) {
   // Embedding the bundle invalidates the linker's ad-hoc signature, and macOS 27+
   // SIGKILLs binaries with invalid pages. Re-sign ad-hoc; release CI re-signs with Developer ID.
   if (item.os === "darwin" && process.platform === "darwin") {
-    await $`codesign --force --sign - dist/${name}/bin/opencode`
+    await $`codesign --force --sign - dist/${name}/bin/devtopai`
   }
 
   // Smoke test: only run if binary is for current platform
   if (item.os === process.platform && item.arch === process.arch && !item.abi) {
-    const binaryPath = `dist/${name}/bin/opencode`
+    const binaryPath = `dist/${name}/bin/devtopai`
     console.log(`Running smoke test: ${binaryPath} --version`)
     try {
       const versionOutput = await $`${binaryPath} --version`.text()
@@ -246,7 +246,42 @@ if (Script.release) {
       await $`zip -r ../../${key}.zip *`.cwd(`dist/${key}/bin`)
     }
   }
-  await $`gh release upload v${Script.version} ./dist/*.zip ./dist/*.tar.gz --clobber --repo ${process.env.GH_REPO}`
+
+  const debMap: Record<string, string> = {
+    "devtopai-linux-x64": "amd64",
+    "devtopai-linux-arm64": "arm64",
+  }
+  for (const [key, arch] of Object.entries(debMap)) {
+    if (!binaries[key]) continue
+    const debDir = `dist/deb-${arch}`
+    await $`mkdir -p ${debDir}/DEBIAN ${debDir}/usr/bin ${debDir}/usr/share/doc/devtopai`
+    await $`cp dist/${key}/bin/devtopai ${debDir}/usr/bin/devtopai`
+    await $`chmod 755 ${debDir}/usr/bin/devtopai`
+    const control = [
+      "Package: devtopai",
+      `Version: ${Script.version}`,
+      `Architecture: ${arch}`,
+      "Maintainer: RevTopAI <dev@revtopai.com>",
+      "Description: AI-powered terminal coding agent",
+      " RevTopAI is an AI coding agent that runs in the terminal,",
+      " supporting Claude, OpenAI, Google, and local models.",
+      "Depends: libc6 (>= 2.28)",
+      "Section: devel",
+      "Priority: optional",
+      "Homepage: https://github.com/anomalyco/opencode",
+    ].join("\n")
+    await Bun.write(`${debDir}/DEBIAN/control`, control + "\n")
+    await $`dpkg-deb --build -Zgzip ${debDir} dist/devtopai_${Script.version}_${arch}.deb`
+    console.log(`Built: devtopai_${Script.version}_${arch}.deb`)
+    await $`rm -rf ${debDir}`
+  }
+
+  await $`gh release upload v${Script.version} ./dist/*.zip ./dist/*.tar.gz ./dist/*.deb --clobber --repo ${process.env.GH_REPO}`.env(
+    {
+      ...process.env,
+      GH_TOKEN: process.env.GH_TOKEN || "",
+    },
+  )
 }
 
 export { binaries }
