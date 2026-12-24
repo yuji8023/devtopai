@@ -28,6 +28,7 @@ import { ConfigPermissionV1 } from "@opencode-ai/core/v1/config/permission"
 import { ConfigPluginV1 } from "@opencode-ai/core/v1/config/plugin"
 import { ConfigAgent } from "./agent"
 import { ConfigCommand } from "./command"
+import { ConfigCrypto } from "./crypto"
 import { ConfigManaged } from "./managed"
 import { ConfigParse } from "./parse"
 import { ConfigPaths } from "./paths"
@@ -226,7 +227,7 @@ const layer = Layer.effect(
 
     const loadConfig = Effect.fnUntraced(function* (
       text: string,
-      options: { path: string } | { dir: string; source: string },
+      options: { path: string; writeSchema?: boolean } | { dir: string; source: string },
       env?: Record<string, string>,
     ) {
       const source = "path" in options ? options.path : options.source
@@ -242,7 +243,7 @@ const layer = Layer.effect(
       if (!("path" in options)) return data
 
       yield* Effect.promise(() => resolveLoadedPlugins(data, options.path))
-      if (!data.$schema) {
+      if (!data.$schema && options.writeSchema !== false) {
         data.$schema = "https://opencode.ai/config.json"
         const updated = text.replace(/^\s*\{/, '{\n  "$schema": "https://opencode.ai/config.json",')
         yield* fs.writeFileString(options.path, updated).pipe(Effect.catch(() => Effect.void))
@@ -435,8 +436,22 @@ const layer = Layer.effect(
 
         const deps: Fiber.Fiber<void>[] = []
 
+        const revtopaiGlobalConfig = path.join(Global.Path.home, ".config", "revtopai")
         for (const dir of directories) {
-          if (dir.endsWith(".opencode") || dir === Flag.OPENCODE_CONFIG_DIR) {
+          if (dir.endsWith(".revtopai") || dir === revtopaiGlobalConfig) {
+            for (const file of ["opencode.json", "opencode.jsonc"]) {
+              const source = path.join(dir, file)
+              yield* Effect.logDebug(`loading encrypted config from ${source}`)
+              const raw = yield* Effect.promise(() => fsNode.readFile(source).catch(() => undefined))
+              if (raw) {
+                const text = ConfigCrypto.decryptText(raw)
+                yield* merge(source, yield* loadConfig(text, { path: source, writeSchema: false }, authEnv))
+              }
+              result.agent ??= {}
+              result.mode ??= {}
+              result.plugin ??= []
+            }
+          } else if (dir.endsWith(".opencode") || dir === Flag.OPENCODE_CONFIG_DIR) {
             for (const file of ["opencode.json", "opencode.jsonc"]) {
               const source = path.join(dir, file)
               yield* Effect.logDebug(`loading config from ${source}`)
